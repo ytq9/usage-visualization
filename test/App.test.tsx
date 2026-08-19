@@ -33,15 +33,6 @@ const snapshot: QuotaSnapshot = {
         },
       ],
     },
-    claude: {
-      provider: "claude",
-      displayName: "Claude subscription",
-      connected: false,
-      updatedAt: null,
-      stale: true,
-      error: "Waiting for usage data",
-      windows: [],
-    },
   },
 };
 
@@ -50,22 +41,20 @@ describe("App", () => {
     window.quotaMonitor = {
       getSnapshot: vi.fn().mockResolvedValue(snapshot),
       refresh: vi.fn().mockResolvedValue(snapshot),
-      installClaudeTap: vi.fn(),
-      restoreClaudeTap: vi.fn(),
       openDataDir: vi.fn(),
       quit: vi.fn(),
       onSnapshot: vi.fn(() => () => undefined),
     };
   });
 
-  it("renders connected and empty provider states", async () => {
+  it("renders Codex usage without Claude controls or panels", async () => {
     render(<App />);
 
     expect((await screen.findAllByText("Codex")).length).toBeGreaterThan(0);
-    expect(await screen.findByText("Claude")).toBeInTheDocument();
     expect((await screen.findAllByText("80%")).length).toBeGreaterThan(0);
-    expect(screen.queryByText("7d")).not.toBeInTheDocument();
-    expect(screen.queryByText("10%")).not.toBeInTheDocument();
-    expect((await screen.findAllByText("Waiting for usage data")).length).toBeGreaterThan(0);
+    expect(await screen.findByText("7d")).toBeInTheDocument();
+    expect((await screen.findAllByText("90%")).length).toBeGreaterThan(0);
+    expect(screen.queryByText("Claude")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Install Claude tap")).not.toBeInTheDocument();
   });
 });

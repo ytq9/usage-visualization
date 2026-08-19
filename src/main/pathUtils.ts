@@ -10,8 +10,7 @@ export function isExecutable(filePath: string): boolean {
   }
 }
 
-export function findExecutableOnPath(name: string): string | null {
-  const pathValue = process.env.PATH ?? "";
+export function findExecutableOnPath(name: string, pathValue = process.env.PATH ?? ""): string | null {
   for (const entry of pathValue.split(delimiter)) {
     if (!entry) {
       continue;

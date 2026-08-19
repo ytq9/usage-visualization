@@ -1,4 +1,4 @@
-export type ProviderId = "codex" | "claude";
+export type ProviderId = "codex";
 
 export interface QuotaWindow {
   id: string;
@@ -32,8 +32,6 @@ export interface ActionResult {
 export interface QuotaMonitorApi {
   getSnapshot(): Promise<QuotaSnapshot>;
   refresh(): Promise<QuotaSnapshot>;
-  installClaudeTap(): Promise<ActionResult>;
-  restoreClaudeTap(): Promise<ActionResult>;
   openDataDir(): Promise<ActionResult>;
   quit(): Promise<void>;
   onSnapshot(callback: (snapshot: QuotaSnapshot) => void): () => void;

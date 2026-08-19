@@ -1,16 +1,16 @@
 import { app, BrowserWindow, ipcMain, nativeImage, Menu, screen, shell, Tray } from "electron";
-import { execFile } from "node:child_process";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { ActionResult, QuotaSnapshot } from "../shared/types";
 import { getUsagePaths } from "./appPaths";
-import { ensureTapScript, installClaudeTap, restoreClaudeTap } from "./claudeSettings";
+import { getCodexForegroundState } from "./foregroundContext";
 import { QuotaManager } from "./quotaManager";
 
 let tray: Tray | null = null;
 let popup: BrowserWindow | null = null;
 let badgeWindow: BrowserWindow | null = null;
 let foregroundTimer: NodeJS.Timeout | null = null;
+let foregroundRefresh: Promise<void> | null = null;
 let foregroundAllowed = false;
 let foregroundSignature = "";
 let badgeLoaded = false;
@@ -45,7 +45,7 @@ function createWindow(): BrowserWindow {
       sandbox: false,
     },
   });
-  prepareFloatingWindow(window);
+  preparePopupWindow(window);
 
   window.on("blur", () => {
     if (window.isVisible() && !window.webContents.isDevToolsOpened()) {
@@ -77,9 +77,9 @@ function createTray(): void {
     ]),
   );
   tray.on("click", togglePopup);
-  tray.on("right-click", togglePopup);
   logDebug(`tray created title="${formatTrayTitle()}" bounds=${JSON.stringify(tray.getBounds())}`);
   createBadgeWindow();
+  startForegroundWatcher();
 }
 
 function createTrayImage(): Electron.NativeImage {
@@ -103,13 +103,17 @@ function formatTrayTitle(): string {
 }
 
 function togglePopup(): void {
-  if (!popup) {
-    popup = createWindow();
-  }
-  if (popup.isVisible()) {
+  if (popup?.isVisible()) {
     popup.hide();
     updateBadgeWindow();
     return;
+  }
+  showPopup();
+}
+
+function showPopup(): void {
+  if (!popup) {
+    popup = createWindow();
   }
 
   const bounds = getAnchorBounds();
@@ -127,7 +131,7 @@ function togglePopup(): void {
     workArea.y + workArea.height - windowBounds.height - 8,
   );
   popup.setPosition(x, y, false);
-  prepareFloatingWindow(popup);
+  preparePopupWindow(popup);
   popup.show();
   popup.focus();
   popup.webContents.send("quota:snapshot", manager.getSnapshot());
@@ -186,7 +190,7 @@ function createBadgeWindow(): void {
       sandbox: false,
     },
   });
-  prepareFloatingWindow(badgeWindow);
+  prepareBadgeWindow(badgeWindow);
   badgeWindow.setFocusable(false);
   badgeWindow.on("closed", () => {
     badgeWindow = null;
@@ -198,7 +202,6 @@ function createBadgeWindow(): void {
     updateBadgeWindow();
   });
   void badgeWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(createBadgeHtml())}`);
-  startForegroundWatcher();
   updateBadgeWindow();
 }
 
@@ -213,7 +216,9 @@ function updateBadgeWindow(): void {
     return;
   }
   const bounds = tray?.getBounds();
-  const display = screen.getPrimaryDisplay();
+  const display = bounds && bounds.width > 0 && bounds.height > 0
+    ? screen.getDisplayNearestPoint({ x: bounds.x, y: bounds.y })
+    : screen.getPrimaryDisplay();
   const x = clamp(
     bounds && bounds.width > 0 && bounds.height > 0
       ? Math.round(bounds.x - Math.max(0, (badgeWidth - bounds.width) / 2))
@@ -235,7 +240,7 @@ function updateBadgeWindow(): void {
 
 function getBadgeHideReason(): string {
   if (!foregroundAllowed) {
-    return "foreground-not-allowed";
+    return "foreground-not-codex";
   }
   if (popup?.isVisible() && popup.isFocused()) {
     return "popup-focused";
@@ -290,7 +295,17 @@ function createBadgeHtml(): string {
     </html>`;
 }
 
-function prepareFloatingWindow(window: BrowserWindow): void {
+function preparePopupWindow(window: BrowserWindow): void {
+  window.setAlwaysOnTop(true, "screen-saver");
+  if (process.platform === "darwin") {
+    window.setVisibleOnAllWorkspaces(true, {
+      visibleOnFullScreen: true,
+      skipTransformProcessType: true,
+    });
+  }
+}
+
+function prepareBadgeWindow(window: BrowserWindow): void {
   window.setAlwaysOnTop(true, "screen-saver");
   if (process.platform === "darwin") {
     window.setVisibleOnAllWorkspaces(true, {
@@ -316,156 +331,38 @@ function startForegroundWatcher(): void {
   foregroundTimer = setInterval(() => void refreshForegroundAllowed(), 1000);
 }
 
-async function refreshForegroundAllowed(): Promise<void> {
-  const { allowed, signature } = await getForegroundAllowedState();
-  if (signature !== foregroundSignature) {
-    foregroundSignature = signature;
-    logDebug(`foreground app="${signature}" allowed=${allowed}`);
+function refreshForegroundAllowed(): Promise<void> {
+  if (foregroundRefresh) {
+    return foregroundRefresh;
   }
-  if (allowed === foregroundAllowed) {
-    return;
-  }
-  foregroundAllowed = allowed;
-  logDebug(`foreground allowed=${allowed}`);
-  applyTrayTitle();
-  updateBadgeWindow();
+
+  const refresh = getCodexForegroundState()
+    .then(({ allowed, signature }) => {
+      if (signature !== foregroundSignature) {
+        foregroundSignature = signature;
+        logDebug(`foreground app="${signature}" codex=${allowed}`);
+      }
+      if (allowed === foregroundAllowed) {
+        return;
+      }
+      foregroundAllowed = allowed;
+      applyTrayTitle();
+      updateBadgeWindow();
+    })
+    .finally(() => {
+      foregroundRefresh = null;
+    });
+  foregroundRefresh = refresh;
+  return refresh;
 }
 
 function applyTrayTitle(): void {
   tray?.setTitle(foregroundAllowed ? formatTrayTitle() : "");
 }
 
-async function getForegroundAllowedState(): Promise<{ allowed: boolean; signature: string }> {
-  const appInfo = await getForegroundAppInfo();
-  if (!appInfo) {
-    return { allowed: false, signature: "unknown" };
-  }
-
-  const appText = `${appInfo.bundleId}\n${appInfo.appName}`;
-  if (containsQuotaContext(appText)) {
-    return { allowed: true, signature: `${appInfo.bundleId}/${appInfo.appName}` };
-  }
-
-  const pageOrWindowContext = await getForegroundPageOrWindowContext(appInfo);
-  return {
-    allowed: containsQuotaContext(pageOrWindowContext),
-    signature: `${appInfo.bundleId}/${appInfo.appName}${pageOrWindowContext ? "/context" : ""}`,
-  };
-}
-
-function getForegroundAppInfo(): Promise<{ bundleId: string; appName: string } | null> {
-  const script = [
-    "set frontApp to path to frontmost application as text",
-    "set bundleId to id of application frontApp",
-    "set appName to name of application frontApp",
-    'return bundleId & "\\n" & appName',
-  ].join("\n");
-
-  return runAppleScript(script, 1200).then((stdout) => {
-    if (!stdout) {
-      return null;
-    }
-    const [bundleId = "", appName = ""] = stdout.trim().split("\n");
-    if (!bundleId && !appName) {
-      return null;
-    }
-    return { bundleId, appName };
-  });
-}
-
-function getForegroundPageOrWindowContext(appInfo: { bundleId: string; appName: string }): Promise<string> {
-  const bundleId = appInfo.bundleId.toLowerCase();
-  const appName = appInfo.appName.toLowerCase();
-
-  if (bundleId === "com.google.chrome") {
-    return getChromiumContext("Google Chrome");
-  }
-  if (bundleId === "com.brave.browser") {
-    return getChromiumContext("Brave Browser");
-  }
-  if (bundleId === "com.microsoft.edgemac") {
-    return getChromiumContext("Microsoft Edge");
-  }
-  if (bundleId === "company.thebrowser.browser" || appName === "arc") {
-    return getChromiumContext("Arc");
-  }
-  if (bundleId === "com.apple.safari") {
-    return runAppleScript(
-      [
-        'tell application "Safari"',
-        "if (count of windows) is 0 then return \"\"",
-        "set tabTitle to name of current tab of front window",
-        "set tabUrl to URL of current tab of front window",
-        'return tabTitle & "\\n" & tabUrl',
-        "end tell",
-      ].join("\n"),
-      1200,
-    );
-  }
-  if (bundleId === "com.apple.terminal") {
-    return runAppleScript(
-      [
-        'tell application "Terminal"',
-        "if (count of windows) is 0 then return \"\"",
-        "return name of front window",
-        "end tell",
-      ].join("\n"),
-      1200,
-    );
-  }
-  if (bundleId === "com.googlecode.iterm2") {
-    return runAppleScript(
-      [
-        'tell application "iTerm2"',
-        "if (count of windows) is 0 then return \"\"",
-        "return name of current window",
-        "end tell",
-      ].join("\n"),
-      1200,
-    );
-  }
-
-  return Promise.resolve("");
-}
-
-function getChromiumContext(appName: string): Promise<string> {
-  return runAppleScript(
-    [
-      `tell application "${appName}"`,
-      "if (count of windows) is 0 then return \"\"",
-      "set tabTitle to title of active tab of front window",
-      "set tabUrl to URL of active tab of front window",
-      'return tabTitle & "\\n" & tabUrl',
-      "end tell",
-    ].join("\n"),
-    1200,
-  );
-}
-
-function containsQuotaContext(value: string): boolean {
-  const normalized = value.toLowerCase();
-  return (
-    normalized.includes("com.openai.codex") ||
-    normalized.includes("codex") ||
-    normalized.includes("com.anthropic.claude") ||
-    normalized.includes("anthropic") ||
-    normalized.includes("claude")
-  );
-}
-
-function runAppleScript(script: string, timeout: number): Promise<string> {
-  return new Promise((resolve) => {
-    execFile("osascript", ["-e", script], { timeout }, (error, stdout) => {
-      resolve(error ? "" : stdout.trim());
-    });
-  });
-}
-
 function registerIpc(): void {
   ipcMain.handle("quota:getSnapshot", () => manager.getSnapshot());
   ipcMain.handle("quota:refresh", async () => manager.refreshAll());
-  ipcMain.handle("claude:installTap", () => installClaudeTap());
-  ipcMain.handle("claude:restoreTap", () => restoreClaudeTap());
   ipcMain.handle("settings:openDataDir", async (): Promise<ActionResult> => {
     const { dataDir } = getUsagePaths();
     const error = await shell.openPath(dataDir);
@@ -475,17 +372,26 @@ function registerIpc(): void {
   ipcMain.handle("badge:togglePopup", () => togglePopup());
 }
 
-void app.whenReady().then(() => {
-  logDebug("app ready");
-  if (process.platform === "darwin") {
-    app.setActivationPolicy("accessory");
-  }
-  ensureTapScript(getUsagePaths());
-  registerIpc();
-  createTray();
-  manager.on("snapshot", (snapshot) => broadcast(snapshot as QuotaSnapshot));
-  manager.start();
-});
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    if (app.isReady()) {
+      showPopup();
+    }
+  });
+
+  void app.whenReady().then(() => {
+    logDebug("app ready");
+    if (process.platform === "darwin") {
+      app.setActivationPolicy("accessory");
+    }
+    registerIpc();
+    createTray();
+    manager.on("snapshot", (snapshot) => broadcast(snapshot as QuotaSnapshot));
+    manager.start();
+  });
+}
 
 app.on("activate", () => {
   togglePopup();

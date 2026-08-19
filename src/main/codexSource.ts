@@ -18,11 +18,19 @@ interface NotificationMessage {
   params?: unknown;
 }
 
-const CODEX_APP_BINARY = "/Applications/Codex.app/Contents/Resources/codex";
+export const CODEX_APP_BINARIES = [
+  "/Applications/Codex.app/Contents/Resources/codex",
+  "/Applications/ChatGPT.app/Contents/Resources/codex",
+] as const;
 
 export interface CodexSourceOptions {
   binaryPath?: string;
   args?: string[];
+}
+
+export interface CodexBinaryLookupOptions {
+  binaryPaths?: readonly string[];
+  pathValue?: string;
 }
 
 export class CodexSource extends EventEmitter {
@@ -117,9 +125,11 @@ export class CodexSource extends EventEmitter {
   }
 }
 
-export function resolveCodexBinary(): string | null {
-  if (existsSync(CODEX_APP_BINARY) && isExecutable(CODEX_APP_BINARY)) {
-    return CODEX_APP_BINARY;
+export function resolveCodexBinary(options: CodexBinaryLookupOptions = {}): string | null {
+  for (const binaryPath of options.binaryPaths ?? CODEX_APP_BINARIES) {
+    if (existsSync(binaryPath) && isExecutable(binaryPath)) {
+      return binaryPath;
+    }
   }
-  return findExecutableOnPath("codex");
+  return findExecutableOnPath("codex", options.pathValue);
 }

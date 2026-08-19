@@ -4,8 +4,6 @@ import type { ActionResult, QuotaMonitorApi, QuotaSnapshot } from "../shared/typ
 const api: QuotaMonitorApi = {
   getSnapshot: () => ipcRenderer.invoke("quota:getSnapshot") as Promise<QuotaSnapshot>,
   refresh: () => ipcRenderer.invoke("quota:refresh") as Promise<QuotaSnapshot>,
-  installClaudeTap: () => ipcRenderer.invoke("claude:installTap") as Promise<ActionResult>,
-  restoreClaudeTap: () => ipcRenderer.invoke("claude:restoreTap") as Promise<ActionResult>,
   openDataDir: () => ipcRenderer.invoke("settings:openDataDir") as Promise<ActionResult>,
   quit: () => ipcRenderer.invoke("app:quit") as Promise<void>,
   onSnapshot: (callback) => {

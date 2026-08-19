@@ -2,32 +2,25 @@ import { EventEmitter } from "node:events";
 import type { ProviderSnapshot, QuotaSnapshot } from "../shared/types";
 import { fiveHourRemainingPercent } from "../shared/quotaWindows";
 import { applyStaleness, emptyProvider } from "./snapshot";
-import { ClaudeSource } from "./claudeSource";
 import { CodexSource } from "./codexSource";
 
 const CODEX_STALE_AFTER_MS = 90_000;
-const CLAUDE_STALE_AFTER_MS = 120_000;
 
 export class QuotaManager extends EventEmitter {
   private readonly codex = new CodexSource();
-  private readonly claude = new ClaudeSource();
   private codexTimer: NodeJS.Timeout | null = null;
-  private claudeTimer: NodeJS.Timeout | null = null;
+  private codexRefresh: Promise<void> | null = null;
   private snapshot: QuotaSnapshot = {
     generatedAt: Date.now(),
     providers: {
       codex: emptyProvider("codex", "Codex", "Codex has not been checked yet."),
-      claude: emptyProvider("claude", "Claude subscription", "Shared Claude quota has not reported yet."),
     },
   };
 
   start(): void {
     this.codex.on("snapshot", (snapshot) => this.updateProvider(snapshot as ProviderSnapshot));
-    this.claude.on("snapshot", (snapshot) => this.updateProvider(snapshot as ProviderSnapshot));
-    this.claude.start();
     void this.refreshAll();
     this.codexTimer = setInterval(() => void this.refreshCodex(), 30_000);
-    this.claudeTimer = setInterval(() => this.refreshClaude(), 15_000);
   }
 
   dispose(): void {
@@ -35,16 +28,11 @@ export class QuotaManager extends EventEmitter {
       clearInterval(this.codexTimer);
       this.codexTimer = null;
     }
-    if (this.claudeTimer) {
-      clearInterval(this.claudeTimer);
-      this.claudeTimer = null;
-    }
     this.codex.dispose();
-    this.claude.dispose();
   }
 
   async refreshAll(): Promise<QuotaSnapshot> {
-    await Promise.allSettled([this.refreshCodex(), Promise.resolve(this.refreshClaude())]);
+    await this.refreshCodex();
     return this.getSnapshot();
   }
 
@@ -54,35 +42,56 @@ export class QuotaManager extends EventEmitter {
       generatedAt: now,
       providers: {
         codex: applyStaleness(this.snapshot.providers.codex, CODEX_STALE_AFTER_MS, now),
-        claude: applyStaleness(this.snapshot.providers.claude, CLAUDE_STALE_AFTER_MS, now),
       },
     };
   }
 
   trayTitle(): string {
     const snapshot = this.getSnapshot();
-    return `C ${formatRemaining(snapshot.providers.codex)} · Cl ${formatRemaining(snapshot.providers.claude)}`;
+    return `C ${formatRemaining(snapshot.providers.codex)}`;
   }
 
-  private async refreshCodex(): Promise<void> {
-    const snapshot = await this.codex.refresh();
-    this.updateProvider(snapshot);
-  }
+  private refreshCodex(): Promise<void> {
+    if (this.codexRefresh) {
+      return this.codexRefresh;
+    }
 
-  private refreshClaude(): void {
-    this.updateProvider(this.claude.refresh());
+    const refresh = this.codex
+      .refresh()
+      .then((snapshot) => this.updateProvider(snapshot))
+      .finally(() => {
+        this.codexRefresh = null;
+      });
+    this.codexRefresh = refresh;
+    return refresh;
   }
 
   private updateProvider(providerSnapshot: ProviderSnapshot): void {
+    const previousSnapshot = this.snapshot.providers[providerSnapshot.provider];
+    const nextSnapshot = retainLastSuccessfulSnapshot(previousSnapshot, providerSnapshot);
     this.snapshot = {
       generatedAt: Date.now(),
       providers: {
         ...this.snapshot.providers,
-        [providerSnapshot.provider]: providerSnapshot,
+        [providerSnapshot.provider]: nextSnapshot,
       },
     };
     this.emit("snapshot", this.getSnapshot());
   }
+}
+
+export function retainLastSuccessfulSnapshot(
+  previous: ProviderSnapshot,
+  incoming: ProviderSnapshot,
+): ProviderSnapshot {
+  if (previous.connected && !incoming.connected) {
+    return {
+      ...previous,
+      stale: true,
+      error: incoming.error ?? "The latest refresh failed; showing the last successful usage data.",
+    };
+  }
+  return incoming;
 }
 
 function formatRemaining(snapshot: ProviderSnapshot): string {

@@ -2,15 +2,13 @@ import {
   FolderOpen,
   Power,
   RefreshCw,
-  RotateCcw,
-  Settings,
   ShieldCheck,
   TriangleAlert,
 } from "lucide-react";
 import type { ReactElement, ReactNode } from "react";
 import { useEffect, useMemo, useState } from "react";
 import type { ActionResult, ProviderSnapshot, QuotaSnapshot, QuotaWindow } from "../../shared/types";
-import { getFiveHourDisplayWindows, getFiveHourWindow } from "../../shared/quotaWindows";
+import { getFiveHourWindow } from "../../shared/quotaWindows";
 
 const emptySnapshot: QuotaSnapshot = {
   generatedAt: Date.now(),
@@ -23,15 +21,6 @@ const emptySnapshot: QuotaSnapshot = {
       stale: true,
       windows: [],
       error: "Loading Codex status...",
-    },
-    claude: {
-      provider: "claude",
-      displayName: "Claude subscription",
-      connected: false,
-      updatedAt: null,
-      stale: true,
-      windows: [],
-      error: "Loading shared Claude status...",
     },
   },
 };
@@ -92,20 +81,6 @@ export function App(): ReactElement {
             <RefreshCw size={17} />
           </IconButton>
           <IconButton
-            title="Install Claude tap"
-            disabled={busy}
-            onClick={() => void runAction(() => window.quotaMonitor.installClaudeTap())}
-          >
-            <Settings size={17} />
-          </IconButton>
-          <IconButton
-            title="Restore Claude tap"
-            disabled={busy}
-            onClick={() => void runAction(() => window.quotaMonitor.restoreClaudeTap())}
-          >
-            <RotateCcw size={17} />
-          </IconButton>
-          <IconButton
             title="Open data directory"
             disabled={busy}
             onClick={() => void runAction(() => window.quotaMonitor.openDataDir())}
@@ -122,15 +97,13 @@ export function App(): ReactElement {
 
       <section className="providers">
         <ProviderPanel provider={snapshot.providers.codex} now={now} />
-        <ProviderPanel provider={snapshot.providers.claude} now={now} />
       </section>
     </main>
   );
 }
 
 function ProviderPanel({ provider, now }: { provider: ProviderSnapshot; now: number }): ReactElement {
-  const displayWindows = useMemo(() => getFiveHourDisplayWindows(provider.windows), [provider.windows]);
-  const critical = useMemo(() => getFiveHourWindow(displayWindows), [displayWindows]);
+  const critical = useMemo(() => getFiveHourWindow(provider.windows), [provider.windows]);
   const used = critical?.usedPercent ?? null;
   const remaining = critical?.remainingPercent ?? null;
   const status = provider.connected ? (provider.stale ? "Stale" : "Connected") : "Disconnected";
@@ -139,7 +112,7 @@ function ProviderPanel({ provider, now }: { provider: ProviderSnapshot; now: num
     <article className="provider-panel">
       <div className="provider-head">
         <div>
-          <h2>{provider.provider === "codex" ? "Codex" : "Claude"}</h2>
+          <h2>Codex</h2>
           <p>{provider.displayName}</p>
         </div>
         <span className={`status ${provider.connected ? (provider.stale ? "warn" : "ok") : "error"}`}>
@@ -169,10 +142,10 @@ function ProviderPanel({ provider, now }: { provider: ProviderSnapshot; now: num
       )}
 
       <div className="window-list">
-        {displayWindows.length === 0 ? (
+        {provider.windows.length === 0 ? (
           <div className="empty-row">Waiting for usage data</div>
         ) : (
-          displayWindows.map((window) => <WindowRow key={window.id} window={window} now={now} />)
+          provider.windows.map((window) => <WindowRow key={window.id} window={window} now={now} />)
         )}
       </div>
     </article>

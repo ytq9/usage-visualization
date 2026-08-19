@@ -1,7 +1,7 @@
 {
   "name": "usage-visualization",
   "version": "0.1.0",
-  "description": "macOS menu bar monitor for Codex and Claude Code usage limits",
+  "description": "macOS menu bar monitor for Codex usage limits",
   "type": "module",
   "main": "./out/main/index.js",
   "private": true,
@@ -10,9 +10,7 @@
     "build": "tsc --noEmit && electron-vite build",
     "package:mac": "npm run build && ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ electron-builder --mac dir",
     "test": "vitest run",
-    "test:watch": "vitest",
-    "setup:claude": "tsx scripts/setup-claude.ts",
-    "restore:claude": "tsx scripts/restore-claude.ts"
+    "test:watch": "vitest"
   },
   "dependencies": {
     "@vitejs/plugin-react": "^5.2.0",
